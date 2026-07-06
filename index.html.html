@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>แบบจำลองระบบย่อยอาหาร 3 มิติ</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Itim&display=swap" rel="stylesheet">
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #0f172a; font-family: 'Itim', cursive; }
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.7);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        /* ซ่อน Scrollbar แต่ยังเลื่อนได้ */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+
+    <!-- นำเข้า Three.js และ OrbitControls ผ่าน ES Modules -->
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.150.1/examples/jsm/"
+        }
+      }
+    </script>
+</head>
+<body class="text-slate-200">
+
+    <!-- คอนเทนเนอร์สำหรับแสดงผล 3D -->
+    <div id="canvas-container"></div>
+
+    <!-- ส่วนติดต่อผู้ใช้งาน (UI) -->
+    <div class="absolute inset-0 z-10 pointer-events-none p-4 md:p-8 flex flex-col md:flex-row justify-between h-full w-full">
+        
+        <!-- แถบเมนูด้านซ้าย -->
+        <div class="glass-panel p-6 rounded-2xl w-full md:w-80 flex flex-col pointer-events-auto h-auto max-h-[50vh] md:max-h-full shrink-0 shadow-2xl">
+            <h1 class="text-2xl font-bold text-pink-400 mb-1">ระบบย่อยอาหาร 3 มิติ</h1>
+            <p class="text-sm text-slate-400 mb-4">คลิกที่อวัยวะหรือลากเพื่อหมุนดูรอบทิศทาง 360 องศา</p>
+            
+            <div id="organ-list" class="flex-1 overflow-y-auto no-scrollbar flex flex-col gap-2">
+                <!-- ปุ่มรายชื่ออวัยวะจะถูกสร้างขึ้นด้วย JavaScript -->
+            </div>
+
+            <button id="reset-btn" class="mt-4 w-full bg-slate-700 hover:bg-slate-600 text-white font-medium py-2 px-4 rounded-lg transition-colors duration-200">
+                รีเซ็ตมุมมอง
+            </button>
+        </div>
+
+        <!-- แผงแสดงข้อมูลด้านขวา (ซ่อนไว้เป็นค่าเริ่มต้น) -->
+        <div id="info-panel" class="glass-panel p-6 rounded-2xl w-full md:w-80 mt-4 md:mt-0 opacity-0 pointer-events-none transition-opacity duration-300 transform h-fit shadow-2xl md:absolute md:right-8 md:top-8">
+            <div class="flex items-center gap-3 mb-3">
+                <div id="info-color" class="w-4 h-4 rounded-full bg-pink-500 shadow-[0_0_10px_rgba(236,72,153,0.8)]"></div>
+                <h2 id="info-title" class="text-xl font-bold text-white">ชื่ออวัยวะ</h2>
+            </div>
+            <p id="info-desc" class="text-slate-300 text-sm leading-relaxed">คำอธิบาย...</p>
+        </div>
+        
+        <!-- Footer ที่กำหนดเอง -->
+        <div class="absolute bottom-4 right-6 z-50 text-white/40 text-xs md:text-sm font-light tracking-wide pointer-events-none drop-shadow-lg">
+            ครูคนัสนันท์ เทพทัศน์ สอนวิทย์ได้แต็ดเดียว
+        </div>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // 1. ข้อมูลอวัยวะต่างๆ
+        const organData = {
+            mouth: { name: 'ปากและช่องปาก', color: 0xeb9b9b, desc: 'จุดเริ่มต้นของการย่อยอาหาร มีฟันช่วยบดเคี้ยว และน้ำลายที่มีเอนไซม์อะไมเลสช่วยย่อยแป้ง' },
+            esophagus: { name: 'หลอดอาหาร', color: 0xd99c9c, desc: 'ท่อกล้ามเนื้อที่ลำเลียงอาหารจากปากไปยังกระเพาะอาหารโดยการบีบรัดตัวแบบเพอริสตัลซิส' },
+            stomach: { name: 'กระเพาะอาหาร', color: 0xcc7878, desc: 'ถุงกล้ามเนื้อรูปตัว J ที่กักเก็บอาหาร หลั่งกรดและเอนไซม์เปปซินเพื่อย่อยสลายโปรตีน' },
+            liver: { name: 'ตับ', color: 0x5a2525, desc: 'อวัยวะที่ใหญ่ที่สุดในช่องท้อง ทำหน้าที่สร้างน้ำดีสำหรับตีไขมันให้แตกตัว และกำจัดสารพิษ' },
+            gallbladder: { name: 'ถุงน้ำดี', color: 0x3f6b45, desc: 'ถุงขนาดเล็กใต้ตับ ทำหน้าที่กักเก็บและทำให้ความเข้มข้นของน้ำดีเพิ่มขึ้นก่อนปล่อยสู่ลำไส้เล็ก' },
+            pancreas: { name: 'ตับอ่อน', color: 0xd4b279, desc: 'ผลิตเอนไซม์ย่อยอาหารหลากหลายชนิดส่งไปยังลำไส้เล็ก และสร้างฮอร์โมนควบคุมระดับน้ำตาล' },
+            small_intestine: { name: 'ลำไส้เล็ก', color: 0xe0a6a6, desc: 'ท่อยาวที่ขดตัวอยู่ เป็นจุดที่เกิดการย่อยอาหารและดูดซึมสารอาหารเข้าสู่กระแสเลือดมากที่สุด' },
+            large_intestine: { name: 'ลำไส้ใหญ่', color: 0xb57a7a, desc: 'ดูดซึมน้ำและเกลือแร่กลับเข้าสู่ร่างกาย มีแบคทีเรียช่วยสังเคราะห์วิตามิน และสร้างกากอาหาร' },
+            anus: { name: 'ทวารหนัก', color: 0x8a5a5a, desc: 'กล้ามเนื้อหูรูดที่เป็นส่วนปลายสุดของระบบทางเดินอาหาร ทำหน้าที่ควบคุมการขับถ่ายอุจจาระ' }
+        };
+
+        // 2. การตั้งค่าพื้นฐานของ Three.js (Scene, Camera, Renderer)
+        const canvasContainer = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        // เพิ่มหมอกจางๆ เพื่อสร้างมิติความลึก
+        scene.fog = new THREE.FogExp2(0x0f172a, 0.02);
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, -1, 16);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        canvasContainer.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.target.set(0, -1.5, 0);
+        controls.minDistance = 5;
+        controls.maxDistance = 25;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 0.5;
+
+        // 3. การจัดแสง (Lighting เพื่อความสมจริง)
+        const ambientLight = new THREE.AmbientLight(0xffeedd, 0.3); // ปรับแสงให้ดูอุ่นขึ้น
+        scene.add(ambientLight);
+
+        const hemiLight = new THREE.HemisphereLight(0xffeeb1, 0x080820, 0.6);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.5); // เพิ่มความสว่างให้เงาชัด
+        dirLight.position.set(5, 8, 5);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 1024;
+        dirLight.shadow.mapSize.height = 1024;
+        dirLight.shadow.camera.near = 0.1;
+        dirLight.shadow.camera.far = 30;
+        dirLight.shadow.camera.left = -10;
+        dirLight.shadow.camera.right = 10;
+        dirLight.shadow.camera.top = 10;
+        dirLight.shadow.camera.bottom = -10;
+        scene.add(dirLight);
+
+        const backLight = new THREE.DirectionalLight(0xaabbff, 0.5);
+        backLight.position.set(-5, -5, -5);
+        scene.add(backLight);
+
+        // 4. ฟังก์ชันสร้างอวัยวะ
+        const organs = [];
+        
+        // Material ที่ปรับให้สมจริงขึ้น (เปียกชื้น มีความวาวและสะท้อนแสงคล้ายเนื้อเยื่อ)
+        function getOrganMaterial(colorHex) {
+            return new THREE.MeshPhysicalMaterial({
+                color: colorHex,
+                metalness: 0.1,
+                roughness: 0.3,
+                clearcoat: 0.85, // เพิ่มความเคลือบเงาให้ดูเปียกชื้น
+                clearcoatRoughness: 0.25,
+                transmission: 0.05, // ให้แสงทะลุผ่านพื้นผิวได้เล็กน้อย (Sub-surface feel)
+                side: THREE.DoubleSide
+            });
+        }
+
+        function createOrgan(id, geometry, position, rotation, scale) {
+            const material = getOrganMaterial(organData[id].color);
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.set(...position);
+            if (rotation) mesh.rotation.set(...rotation);
+            if (scale) mesh.scale.set(...scale);
+            
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            mesh.userData = { id: id, originalColor: organData[id].color };
+            
+            scene.add(mesh);
+            organs.push(mesh);
+            return mesh;
+        }
+
+        // --- สร้างชิ้นส่วนอวัยวะ ---
+
+        // 0. ปาก (Mouth / Oral Cavity) - ลักษณะเป็นช่องเปิดด้านบน
+        const mouthGeo = new THREE.TorusGeometry(0.4, 0.18, 16, 32);
+        createOrgan('mouth', mouthGeo, [0, 5.7, -0.1], [Math.PI/2 - 0.2, 0, 0]);
+
+        // ก. หลอดอาหาร (Esophagus)
+        const esophagusGeo = new THREE.CylinderGeometry(0.25, 0.25, 3.5, 32);
+        createOrgan('esophagus', esophagusGeo, [0, 4, -0.2], [0.05, 0, 0]);
+
+        // ข. กระเพาะอาหาร (Stomach)
+        const stomachGeo = new THREE.SphereGeometry(1, 32, 32);
+        createOrgan('stomach', stomachGeo, [0.7, 1.8, -0.2], [0, 0, -0.4], [1.2, 1.5, 0.8]);
+
+        // ค. ตับ (Liver)
+        const liverGeo = new THREE.SphereGeometry(2, 32, 32);
+        createOrgan('liver', liverGeo, [-1.0, 2.2, 0.3], [0.2, Math.PI/8, 0.1], [1.3, 0.8, 1]);
+
+        // ง. ถุงน้ำดี (Gallbladder)
+        const gallbladderGeo = new THREE.SphereGeometry(0.3, 32, 32);
+        createOrgan('gallbladder', gallbladderGeo, [-0.7, 1.0, 0.7], [0, 0, 0], [0.8, 1.5, 0.8]);
+
+        // จ. ตับอ่อน (Pancreas)
+        const pancreasGeo = new THREE.CylinderGeometry(0.2, 0.2, 2.2, 32);
+        createOrgan('pancreas', pancreasGeo, [-0.2, 1.3, -0.6], [0, 0, Math.PI / 2.2], [1, 1, 0.6]);
+
+        // ฉ. ลำไส้เล็ก (Small Intestine)
+        const siPoints = [];
+        for (let i = 0; i <= 350; i++) {
+            const t = i * 0.12;
+            const x = Math.sin(t * 1.3) * 1.3;
+            const y = -1.5 + Math.cos(t * 1.7) * 1.2;
+            const z = Math.sin(t * 2.3) * 0.7;
+            siPoints.push(new THREE.Vector3(x, y, z));
+        }
+        const siCurve = new THREE.CatmullRomCurve3(siPoints);
+        const siGeo = new THREE.TubeGeometry(siCurve, 400, 0.22, 12, false);
+        createOrgan('small_intestine', siGeo, [0, 0, 0]);
+
+        // ช. ลำไส้ใหญ่ (Large Intestine)
+        const liPoints = [
+            new THREE.Vector3(-1.6, -2.8, 0.1),  // ไส้ติ่ง
+            new THREE.Vector3(-1.8, 0.5, -0.1),   // ขาขึ้น
+            new THREE.Vector3(1.7, 0.7, -0.3),    // ขวาง
+            new THREE.Vector3(1.9, -2.5, 0.1),   // ขาลง
+            new THREE.Vector3(0.5, -3.5, -0.4),  // ตัวเอส
+            new THREE.Vector3(0, -4.5, -0.5)     // ไส้ตรง
+        ];
+        const liCurve = new THREE.CatmullRomCurve3(liPoints, false, 'catmullrom', 0.6);
+        const liGeo = new THREE.TubeGeometry(liCurve, 150, 0.45, 24, false);
+        createOrgan('large_intestine', liGeo, [0, 0, 0]);
+
+        // ซ. ทวารหนัก (Anus) - หูรูดส่วนปลาย
+        const anusGeo = new THREE.TorusGeometry(0.25, 0.15, 16, 32);
+        createOrgan('anus', anusGeo, [0, -4.7, -0.5], [Math.PI/2, 0, 0]);
+
+        // 5. ระบบ User Interface (UI)
+        const organListContainer = document.getElementById('organ-list');
+        let selectedOrganId = null;
+
+        Object.keys(organData).forEach(id => {
+            const btn = document.createElement('button');
+            btn.className = `organ-btn w-full text-left px-4 py-3 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 transition-all duration-200 text-sm md:text-base`;
+            btn.dataset.id = id;
+            
+            // เพิ่มจุดสีอ้างอิงหน้าปุ่ม
+            const colorHex = '#' + organData[id].color.toString(16).padStart(6, '0');
+            btn.innerHTML = `<span class="inline-block w-3 h-3 rounded-full mr-2" style="background-color: ${colorHex}"></span>${organData[id].name}`;
+            
+            btn.addEventListener('click', () => handleOrganSelect(id));
+            organListContainer.appendChild(btn);
+        });
+
+        // 6. การโต้ตอบ (Interaction & Raycaster)
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let hoveredOrgan = null;
+
+        window.addEventListener('mousemove', (event) => {
+            // คำนวณพิกัดเมาส์
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(organs);
+
+            if (intersects.length > 0) {
+                document.body.style.cursor = 'pointer';
+                const object = intersects[0].object;
+                
+                if (hoveredOrgan !== object) {
+                    // ล้าง hover เก่า
+                    if (hoveredOrgan && hoveredOrgan.userData.id !== selectedOrganId) {
+                        hoveredOrgan.material.emissive.setHex(0x000000);
+                    }
+                    hoveredOrgan = object;
+                    // แสดง hover ใหม่ (ถ้าไม่ได้ถูกเลือกอยู่)
+                    if (hoveredOrgan.userData.id !== selectedOrganId) {
+                        hoveredOrgan.material.emissive.setHex(0x222222);
+                    }
+                }
+            } else {
+                document.body.style.cursor = 'default';
+                if (hoveredOrgan) {
+                    if (hoveredOrgan.userData.id !== selectedOrganId) {
+                        hoveredOrgan.material.emissive.setHex(0x000000);
+                    }
+                    hoveredOrgan = null;
+                }
+            }
+        });
+
+        window.addEventListener('click', (event) => {
+            // ป้องกันการคลิกซ้อนทับบน UI
+            if(event.target.tagName !== 'CANVAS') return;
+
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(organs);
+
+            if (intersects.length > 0) {
+                handleOrganSelect(intersects[0].object.userData.id);
+            }
+        });
+
+        // 7. การเคลื่อนกล้อง (Camera Animation)
+        let isAnimatingCamera = false;
+        let targetPosition = new THREE.Vector3();
+        let targetLookAt = new THREE.Vector3();
+
+        function handleOrganSelect(id) {
+            selectedOrganId = id;
+            const mesh = organs.find(o => o.userData.id === id);
+            
+            // รีเซ็ตสีการเรืองแสง
+            organs.forEach(o => o.material.emissive.setHex(0x000000));
+            // ทำให้ชิ้นที่เลือกเรืองแสงนิดๆ
+            if (mesh) mesh.material.emissive.setHex(0x444444);
+
+            // อัปเดตข้อมูลในแผง Info Panel
+            const infoPanel = document.getElementById('info-panel');
+            infoPanel.classList.remove('opacity-0', 'pointer-events-none');
+            
+            document.getElementById('info-title').innerText = organData[id].name;
+            document.getElementById('info-desc').innerText = organData[id].desc;
+            const colorStr = '#' + organData[id].color.toString(16).padStart(6, '0');
+            document.getElementById('info-color').style.backgroundColor = colorStr;
+            document.getElementById('info-color').style.boxShadow = `0 0 10px ${colorStr}`;
+
+            // อัปเดตสถานะปุ่มเมนู
+            document.querySelectorAll('.organ-btn').forEach(btn => {
+                if (btn.dataset.id === id) {
+                    btn.classList.add('bg-white/20', 'border-pink-400');
+                    btn.classList.remove('bg-white/5', 'border-white/10');
+                } else {
+                    btn.classList.remove('bg-white/20', 'border-pink-400');
+                    btn.classList.add('bg-white/5', 'border-white/10');
+                }
+            });
+
+            // คำนวณจุดโฟกัสกล้องไปที่อวัยวะ
+            const box = new THREE.Box3().setFromObject(mesh);
+            const center = box.getCenter(new THREE.Vector3());
+            const size = box.getSize(new THREE.Vector3());
+            const maxDim = Math.max(size.x, size.y, size.z);
+            
+            targetLookAt.copy(center);
+            // ขยับกล้องออกมาตามขนาดของอวัยวะ
+            targetPosition.set(center.x, center.y, center.z + maxDim * 2.5);
+            
+            isAnimatingCamera = true;
+            controls.autoRotate = false; // ปิดหมุนอัตโนมัติเมื่อเจาะจงอวัยวะ
+        }
+
+        // ปุ่มรีเซ็ตมุมมอง
+        document.getElementById('reset-btn').addEventListener('click', () => {
+            selectedOrganId = null;
+            organs.forEach(o => o.material.emissive.setHex(0x000000));
+            
+            document.getElementById('info-panel').classList.add('opacity-0', 'pointer-events-none');
+            
+            document.querySelectorAll('.organ-btn').forEach(btn => {
+                btn.classList.remove('bg-white/20', 'border-pink-400');
+                btn.classList.add('bg-white/5', 'border-white/10');
+            });
+
+            targetPosition.set(0, -1, 16);
+            targetLookAt.set(0, -1.5, 0);
+            isAnimatingCamera = true;
+            controls.autoRotate = true;
+        });
+
+        // 8. การจัดการเมื่อขนาดหน้าจอเปลี่ยน
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // 9. ลูปการเรนเดอร์ (Animation Loop)
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (isAnimatingCamera) {
+                // ขยับกล้องแบบนุ่มนวล (Lerp)
+                camera.position.lerp(targetPosition, 0.06);
+                controls.target.lerp(targetLookAt, 0.06);
+                
+                // ตรวจสอบว่ากล้องถึงจุดหมายหรือยัง
+                if (camera.position.distanceTo(targetPosition) < 0.1) {
+                    isAnimatingCamera = false;
+                }
+                controls.update(); // อัปเดต controls ขณะขยับ
+            } else {
+                controls.update();
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // เริ่มต้นการเรนเดอร์
+        animate();
+
+    </script>
+</body>
+</html>
